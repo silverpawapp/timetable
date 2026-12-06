@@ -134,3 +134,9 @@ select, input[type=time] { font: inherit; font-size: 16px; padding: 6px 8px; bor
 .jrow.wk .jd { flex-basis: 100%; font-weight: 700; }
 .jrow.wk .btn.off { min-height: 40px; padding: 4px 12px; }
 .jrow.wk.isoff input { opacity: .35; text-decoration: line-through; }
+.jrow.wk .jd select { margin-right: 8px; }
+.wkreg { font-size: 14px; font-weight: 400; white-space: nowrap; }
+.wkreg input { width: 20px; height: 20px; vertical-align: middle; margin-right: 4px; }
+.tips { margin: 0; padding-left: 1.2em; font-size: 14px; line-height: 1.6; }
+.tips li { margin-bottom: 6px; }
+#closeSet { width: 100%; }

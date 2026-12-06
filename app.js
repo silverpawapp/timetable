@@ -105,9 +105,16 @@ function makeAuto(date, rec) {
   for (const j of jk) {
     let s = Math.max(a, toMin(j.start)), e = Math.min(z, toMin(j.end));
     if (e <= s) continue;
+    if (overlaps(out, s, e - s)) continue; // 同じ時間の塾が2つあるときは1つだけ
     out.push({ id: newId(), t: j.t, s, d: e - s, auto: true, name: j.name });
-    const b0 = Math.max(a, s - 30); if (b0 < s) out.push({ id: newId(), t: "move", s: b0, d: s - b0, auto: true });
-    const e1 = Math.min(z, e + 30); if (e1 > e) out.push({ id: newId(), t: "move", s: e, d: e1 - e, auto: true });
+  }
+  // 前後30分の移動・準備（ほかの塾とかさならない分だけ。塾が続くときは間の時間だけ）
+  for (const o of out.slice()) {
+    const b0 = Math.max(a, o.s - 30), e1 = Math.min(z, o.s + o.d + 30);
+    let st = o.s; while (st - 5 >= b0 && !overlaps(out, st - 5, 5)) st -= 5;
+    if (st < o.s) out.push({ id: newId(), t: "move", s: st, d: o.s - st, auto: true });
+    const e = o.s + o.d; let en = e; while (en + 5 <= e1 && !overlaps(out, en, 5)) en += 5;
+    if (en > e) out.push({ id: newId(), t: "move", s: e, d: en - e, auto: true });
   }
   // 塾・移動とぶつかる自分の予定は外す
   const kept = keep.filter((b) => { const hit = out.some((o) => b.s < o.s + o.d && o.s < b.s + b.d); if (hit) { if (b.seed) lostSeeds.push(b.seed); else removed++; } return !hit; });
@@ -520,8 +527,14 @@ function openWeek() {
     <tbody>${rows}</tbody>
     <tfoot><tr><th>合計</th><td></td><td class="num">${dur(wk.plan)}</td><td class="num">${dur(wk.done)}</td></tr></tfoot></table>
     <p class="note">1日の勉強時間の目安を合わせると ${dur(wk.target)}（予定との差 ${wk.plan >= wk.target ? "なし" : dur(wk.target - wk.plan) + " たりない"}）</p>
-    <div class="btns"><button class="btn wide" type="button" id="wkAsk">土曜の塾・日曜の模試を変える</button><button class="btn wide" data-close type="button">とじる</button></div>`, (el) => {
+    <div class="btns"><button class="btn wide" type="button" id="wkCopy">先週の予定をコピー（きょうから日曜まで）</button>
+    <button class="btn wide" type="button" id="wkAsk">塾の時間・土曜の塾・日曜の模試を変える</button><button class="btn wide" data-close type="button">とじる</button></div>`, (el) => {
     el.querySelector("#wkAsk").onclick = () => askWeek(wk.mon);
+    el.querySelector("#wkCopy").onclick = () => {
+      const cp = copyLastWeek(wk.mon);
+      day = loadDay(cur); closeSheet(); render();
+      toast(!cp.found ? "コピーする先週の予定がありません" : (cp.added || cp.skipped) ? `先週から${cp.added}コマ入れました` + (cp.skipped ? `（${cp.skipped}コマは空いていなくて入れられませんでした）` : "") : "先週の予定はもう入っています");
+    };
   });
 }
 
@@ -539,33 +552,60 @@ function askWeek(mon) {
     .map((j) => ({ ...j })).sort((x, y) => order(x.dow) - order(y.dow) || toMin(x.start) - toMin(y.start));
   const sat = addDays(mon, 5), sun = addDays(mon, 6);
   const md = (d) => `${d.getMonth() + 1}/${d.getDate()}`;
-  const jrows = jk.length ? jk.map((j, i) => {
-    const dt = addDays(mon, order(j.dow));
-    return `<div class="jrow wk" data-i="${i}"><span class="jd">${DOW[j.dow]}（${md(dt)}）</span>
+  const jrow = (j, i) => {
+    const head = j.extra
+      ? `<span class="jd"><select data-w="dow">${[1, 2, 3, 4, 5, 6, 0].map((d) => `<option value="${d}" ${Number(j.dow) === d ? "selected" : ""}>${DOW[d]}（${md(addDays(mon, order(d)))}）</option>`).join("")}</select>
+         <label class="wkreg"><input type="checkbox" data-w="reg">毎週の塾として登録</label></span>`
+      : `<span class="jd">${DOW[j.dow]}（${md(addDays(mon, order(j.dow)))}）</span>`;
+    return `<div class="jrow wk" data-i="${i}">${head}
       <input type="time" step="300" data-w="start" value="${j.start}"> 〜 <input type="time" step="300" data-w="end" value="${j.end}">
-      <button class="btn yn off" type="button" data-off="${i}">休み</button></div>`;
-  }).join("") : `<p class="note">登録している塾はありません（設定で入れられます）</p>`;
-  const q = (k, title, time) => `<div class="sec"><h3>${title}</h3><p class="note">${time}　前後30分は移動・準備</p>
-    <div class="btns"><button class="btn yn" type="button" data-k="${k}" data-v="1">ある</button><button class="btn yn" type="button" data-k="${k}" data-v="0">ない</button></div></div>`;
+      <button class="btn yn off" type="button" data-off="${i}">${j.extra ? "けす" : "休み"}</button></div>`;
+  };
+  const jrows = jk.map(jrow).join("");
+  const q = (k, title, note, yes = "ある", no = "ない") => `<div class="sec"><h3>${title}</h3><p class="note">${note}</p>
+    <div class="btns"><button class="btn yn" type="button" data-k="${k}" data-v="1">${yes}</button><button class="btn yn" type="button" data-k="${k}" data-v="0">${no}</button></div></div>`;
+  ans.copyLast = false;
   openSheet(`<h2>今週の予定をつくる</h2><div class="sub">${md(mon)}（月）〜${md(sun)}（日）</div>
-    <div class="sec"><h3>今週の塾の時間</h3><p class="note">ちがう日は時間を直してね。お休みなら「休み」をタップ</p>${jrows}</div>
-    ${q("satJuku", `土曜（${md(sat)}）の塾はある？`, "17:30〜18:50")}
-    ${q("sunMoshi", `日曜（${md(sun)}）の模試はある？`, "9:40〜12:20")}
+    <div class="sec"><h3>今週の塾の時間</h3><p class="note">ちがう日は時間を直してね。お休みなら「休み」をタップ</p>
+      <div id="wkJ">${jrows}</div><p class="note" id="wkNone" ${jk.length ? "hidden" : ""}>登録している塾はありません</p>
+      <button class="btn wide" type="button" id="wkAdd">＋ 塾を追加</button></div>
+    ${q("satJuku", `土曜（${md(sat)}）の塾はある？`, "17:30〜18:50　前後30分は移動・準備")}
+    ${q("sunMoshi", `日曜（${md(sun)}）の模試はある？`, "9:40〜12:20　前後30分は移動・準備")}
+    ${q("copyLast", "先週の予定をコピーする？", "先週、自分で置いた科目やテレビなどを、同じ曜日の同じ時間に入れます", "する", "しない")}
     <div class="btns"><button class="btn primary wide" type="button" id="wkOk">これで決定</button></div>`, (el) => {
     const paint = () => {
       el.querySelectorAll(".yn[data-k]").forEach((b) => b.classList.toggle("on", ans[b.dataset.k] === (b.dataset.v === "1")));
       el.querySelectorAll("[data-off]").forEach((b) => { const j = jk[b.dataset.off]; b.classList.toggle("on", j.off); b.closest(".jrow").classList.toggle("isoff", j.off); });
     };
     el.querySelectorAll(".yn[data-k]").forEach((b) => b.onclick = () => { ans[b.dataset.k] = b.dataset.v === "1"; paint(); });
-    el.querySelectorAll("[data-off]").forEach((b) => b.onclick = () => { const j = jk[b.dataset.off]; j.off = !j.off; paint(); });
-    paint();
+    const bindOff = () => el.querySelectorAll("[data-off]").forEach((b) => b.onclick = () => {
+      const j = jk[b.dataset.off];
+      if (j.extra) { j.gone = true; b.closest(".jrow").remove(); return; } // 追加した塾は消す
+      j.off = !j.off; paint();
+    });
+    bindOff(); paint();
+    $("wkAdd").onclick = () => {
+      const j = { dow: 1, start: "17:00", end: "19:00", off: false, extra: true };
+      jk.push(j);
+      const div = document.createElement("div"); div.innerHTML = jrow(j, jk.length - 1);
+      $("wkJ").appendChild(div.firstElementChild); $("wkNone").hidden = true; bindOff();
+    };
     $("wkOk").onclick = () => {
+      const reg = [];
       for (const r of el.querySelectorAll(".jrow.wk")) {
         const j = jk[r.dataset.i];
         j.start = r.querySelector("[data-w=start]").value; j.end = r.querySelector("[data-w=end]").value;
+        if (j.extra) { j.dow = Number(r.querySelector("[data-w=dow]").value); if (r.querySelector("[data-w=reg]").checked) reg.push(j); }
         if (!j.off && !(j.start && j.end && toMin(j.end) > toMin(j.start))) { toast(DOW[j.dow] + "曜の塾の時間を確かめてね"); return; }
       }
-      store.set(key, { ...ans, juku: jk });
+      if (S.juku.length + reg.length > MAX_JUKU) { toast(`毎週の塾は${MAX_JUKU}件までです（いま${S.juku.length}件）`); return; }
+      if (reg.length) { // 毎週の塾として設定にも入れる
+        S.juku = S.juku.concat(reg.map((j) => ({ dow: j.dow, start: j.start, end: j.end })));
+        store.set("settings", S);
+      }
+      const list = jk.filter((j) => !j.gone).map(({ dow, start, end, off }) => ({ dow, start, end, off }));
+      const { copyLast, ...keep } = ans;
+      store.set(key, { ...keep, juku: list });
       let removed = 0;
       const t0 = ymd(today0());
       for (let i = 0; i < 7; i++) {
@@ -573,10 +613,68 @@ function askWeek(mon) {
         const rec = ymd(d) === ymd(cur) ? day : loadDay(d);
         removed += makeAuto(d, rec); store.set("day-" + ymd(d), rec);
       }
+      const cp = copyLast ? copyLastWeek(mon) : null;
       day = loadDay(cur); closeSheet(); render();
-      toast("今週の予定をつくりました" + (removed ? `（ぶつかった予定を${removed}件外しました）` : ""));
+      toast("今週の予定をつくりました" + (removed ? `（ぶつかった予定を${removed}件外しました）` : "") + (cp ? `。先週から${cp.added}コマ入れました` + (cp.skipped ? `（${cp.skipped}コマは空いていなくて入れられませんでした）` : "") : ""));
     };
   });
+}
+
+/* 先週の同じ曜日に自分で置いた予定（自動で入ったもの以外）を、きょうから日曜までに写す */
+function copyLastWeek(mon) {
+  let added = 0, skipped = 0, found = 0;
+  const t0 = ymd(today0());
+  for (let i = 0; i < 7; i++) {
+    const d = addDays(mon, i); if (ymd(d) < t0) continue;
+    const src = store.get("day-" + ymd(addDays(d, -7)), null); if (!src) continue;
+    const rec = ymd(d) === ymd(cur) ? day : loadDay(d);
+    const [a, z] = range(d, rec);
+    for (const b of src.blocks.filter((x) => !x.auto && !x.seed).sort((x, y) => x.s - y.s)) {
+      // 同じものがもう入っていれば（2回押したとき）数えない
+      found++;
+      if (rec.blocks.some((x) => x.t === b.t && x.s === b.s && x.d === b.d)) continue;
+      if (b.s < a || b.s + b.d > z || overlaps(rec.blocks, b.s, b.d)) { skipped++; continue; }
+      rec.blocks.push({ id: newId(), t: b.t, s: b.s, d: b.d, ...(b.name ? { name: b.name } : {}) });
+      added++;
+    }
+    store.set("day-" + ymd(d), rec);
+  }
+  return { added, skipped, found };
+}
+
+/* ===== データの書き出し・読み込み ===== */
+function exportData() {
+  const data = {};
+  for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && k.startsWith("kyou-")) data[k] = localStorage.getItem(k); }
+  const body = JSON.stringify({ app: "kyou-no-yotei", version: 1, exported: new Date().toISOString(), data }, null, 1);
+  const url = URL.createObjectURL(new Blob([body], { type: "application/json" }));
+  const a = document.createElement("a");
+  const t = new Date();
+  a.href = url; a.download = `きょうの予定_${ymd(t).replace(/-/g, "")}.json`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+  toast("ファイルに書き出しました（ダウンロードを見てね）");
+}
+function importData(file) {
+  const r = new FileReader();
+  r.onload = () => {
+    let obj; try { obj = JSON.parse(r.result); } catch (e) { obj = null; }
+    if (!obj || obj.app !== "kyou-no-yotei" || !obj.data) { toast("このアプリのファイルではありません"); return; }
+    const n = Object.keys(obj.data).filter((k) => k.startsWith("kyou-day-")).length;
+    openSheet(`<h2>データを読み込む</h2><div class="sub">${(obj.exported || "").slice(0, 10)} に書き出したファイル（${n}日分）</div>
+      <p class="note">いまこのスマホにある予定と設定は、ファイルの内容に置きかわります。元にはもどせません。</p>
+      <div class="btns"><button class="btn primary wide" type="button" id="impOk">置きかえる</button><button class="btn wide" data-close type="button">やめる</button></div>`, () => {
+      $("impOk").onclick = () => {
+        try {
+          const old = []; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && k.startsWith("kyou-")) old.push(k); }
+          old.forEach((k) => localStorage.removeItem(k));
+          for (const [k, v] of Object.entries(obj.data)) if (k.startsWith("kyou-") && typeof v === "string") localStorage.setItem(k, v);
+          location.reload();
+        } catch (e) { toast("読み込めませんでした"); }
+      };
+    });
+  };
+  r.readAsText(file);
 }
 
 /* 年度のはじめに聞く：平日の予定の時間帯 */
@@ -663,6 +761,16 @@ function openSettings() {
       <div class="frow"><label>夜ごはん</label><input type="time" step="900" data-k="dinner.start" value="${S.dinner.start}">${sel("dinner.dur", S.dinner.dur, lens)}</div>
       <div class="frow"><label>昼ごはん<br><small>（休みの日）</small></label><input type="time" step="900" data-k="lunch.start" value="${S.lunch.start}">${sel("lunch.dur", S.lunch.dur, lens)}</div>
       <div class="frow"><label>お風呂</label><input type="time" step="900" data-k="bath.start" value="${S.bath.start}">${sel("bath.dur", S.bath.dur, lens)}</div></div>
+    <div class="sec"><h3>データの保存</h3><p class="note">予定と設定はこのスマホの中だけにあります。機種変更の前などにファイルへ書き出しておくと、あとで読みこんで元にもどせます</p>
+      <div class="btns"><button class="btn" type="button" id="expBtn">書き出す</button><button class="btn" type="button" id="impBtn">読みこむ</button></div>
+      <input type="file" id="impFile" accept=".json,application/json" hidden></div>
+    <div class="sec"><h3>ヒント：決まった時間にアプリを開くには</h3>
+      <p class="note">このアプリは自分で起動できません。スマホの機能で、予定の始まる10分前に知らせるようにしましょう</p>
+      <ul class="tips">
+        <li><b>時計アプリのアラーム</b>：学校の日は <b>${fmt(toMin(S.wdStart) - 10)}</b>、休みの日は <b>8:50</b> にアラームをかけ、名前を「きょうの予定をひらく」にする</li>
+        <li><b>Galaxyの場合</b>：設定 → モードとルーチン → ルーチン で、時刻を条件にして「アプリを開く」でこのアプリを選ぶと、自動で開けます（アプリ一覧に出ているときだけ）</li>
+        <li>このアプリのアイコンをホーム画面の1ページ目に置くと、すぐ開けます</li>
+      </ul></div>
     <button class="btn wide" type="button" id="closeSet">保存しないでもどる</button>
   </div>`;
   el.hidden = false;
@@ -675,6 +783,9 @@ function openSettings() {
     $("jlist").appendChild(div.firstElementChild); rebindJ();
   };
   $("closeSet").onclick = () => { el.hidden = true; };
+  $("expBtn").onclick = exportData;
+  $("impBtn").onclick = () => $("impFile").click();
+  $("impFile").onchange = (e) => { const f = e.target.files[0]; if (f) { el.hidden = true; importData(f); } e.target.value = ""; };
   $("saveSet").onclick = () => {
     const ns = JSON.parse(JSON.stringify(S));
     el.querySelectorAll("[data-k]").forEach((x) => {
@@ -704,13 +815,7 @@ function openSettings() {
 
 /* ===== 日付の移動 ===== */
 function go(d) { cur = d; day = loadDay(cur); picked = null; moving = null; closeSheet(); render(); scrollStart(); }
-function scrollStart() {
-  requestAnimationFrame(() => {
-    const now = $("nowLine");
-    if (now) { const r = now.getBoundingClientRect(); window.scrollBy(0, r.top - window.innerHeight * 0.35); }
-    else window.scrollTo(0, 0);
-  });
-}
+function scrollStart() { requestAnimationFrame(() => window.scrollTo(0, 0)); } // いつも始まりの時刻から見せる
 $("prevBtn").onclick = () => go(addDays(cur, -1));
 $("nextBtn").onclick = () => go(addDays(cur, 1));
 $("dateBtn").onclick = () => go(today0());
