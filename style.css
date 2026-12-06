@@ -21,7 +21,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .sumbox { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 6px 10px; }
 .sumbox .lbl { font-size: 12px; color: var(--sub); }
 .sumbox .val { font-size: 17px; font-weight: 700; }
-.sumbox .val small { font-size: 12px; font-weight: 400; color: var(--sub); }
+.sumbox .val small { display: block; font-size: 12px; font-weight: 400; color: var(--sub); }
 .bar { height: 8px; border-radius: 4px; background: #e8ebf1; margin-top: 4px; overflow: hidden; position: relative; }
 .bar > i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 4px; }
 .bar > i.plan { background: #b9cdf3; }
@@ -58,8 +58,9 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .blk.small .tm { display: none; }
 .blk.move { background: repeating-linear-gradient(135deg, #f3f4f6 0 6px, #e9ebef 6px 12px); border-left-color: #b8bec8; }
 .blk.move .nm { font-weight: 400; color: var(--sub); }
-.blk.juku { background: #4b5563; border-left-color: #1f2937; color: #fff; }
-.blk.juku .tm { color: #d1d5db; }
+.blk.juku, .blk.moshi { background: #4b5563; border-left-color: #1f2937; color: #fff; }
+.blk.juku .tm, .blk.moshi .tm { color: #d1d5db; }
+.btn.yn.on { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 700; }
 .blk.done { opacity: .75; }
 .blk .stampmark { margin-left: auto; width: 34px; height: 34px; flex: none; }
 .blk.moving { outline: 3px solid var(--accent); }
@@ -114,3 +115,15 @@ select, input[type=time] { font: inherit; font-size: 16px; padding: 6px 8px; bor
 .update { position: fixed; left: 50%; top: 10px; transform: translateX(-50%); z-index: 90; background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 8px 12px; display: flex; gap: 10px; align-items: center; box-shadow: 0 4px 14px rgba(0,0,0,.12); }
 .update[hidden] { display: none; }
 .update button { border: none; background: var(--accent); color: #fff; border-radius: 8px; padding: 6px 10px; }
+
+/* 今週の勉強 */
+.weekbox { text-align: left; font: inherit; cursor: pointer; }
+.wtable { width: 100%; border-collapse: collapse; margin: 4px 0 8px; font-size: 15px; }
+.wtable th, .wtable td { padding: 7px 4px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }
+.wtable thead th { font-size: 12px; color: var(--sub); font-weight: 400; }
+.wtable tfoot th, .wtable tfoot td { font-weight: 700; border-bottom: none; }
+.wtable .num { text-align: right; }
+.wtable .wbar { width: 40%; }
+.bar.big { height: 14px; border-radius: 7px; }
+.dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; }
+.panel .note { font-size: 13px; color: var(--sub); }

@@ -9,9 +9,11 @@ const TYPES = {
   ri:     { label: "理科", cat: "study", c: "#3a9a55", bg: "#dcf1e1" },
   sha:    { label: "社会", cat: "study", c: "#c07a2a", bg: "#f8e8d2" },
   ei:     { label: "英語", cat: "study", c: "#7d55c7", bg: "#ebe2f8" },
+  eiapp:  { label: "英単語・リスニング", cat: "study", c: "#b04fb0", bg: "#f6e1f6" },
   jukuhw: { label: "塾の宿題", cat: "study", c: "#2a8f8f", bg: "#d8f0f0" },
   gakuhw: { label: "学校の宿題", cat: "study", c: "#4a5aa8", bg: "#e1e5f5" },
   juku:   { label: "塾", cat: "juku", c: "#1f2937", bg: "#4b5563" },
+  moshi:  { label: "模試", cat: "juku", c: "#1f2937", bg: "#4b5563" },
   move:   { label: "移動・準備", cat: "fixed", c: "#b8bec8", bg: "#eef0f3" },
   meal:   { label: "ごはん", cat: "fixed", c: "#d4a900", bg: "#fff4c7" },
   bath:   { label: "お風呂", cat: "fixed", c: "#3aa0c8", bg: "#dcf2fb" },
@@ -21,7 +23,7 @@ const TYPES = {
   cook:   { label: "料理", cat: "fun", c: "#b8860b", bg: "#fff0d6" },
   free:   { label: "自由時間", cat: "fun", c: "#5a9a5a", bg: "#e6f4e6" },
 };
-const STUDY = ["koku", "suu", "ri", "sha", "ei", "jukuhw", "gakuhw"];
+const STUDY = ["koku", "suu", "ri", "sha", "ei", "eiapp", "jukuhw", "gakuhw"];
 const OTHER = ["juku", "tv", "pc", "cook", "free"];
 const STEP = 15;           // 15分きざみ
 const UNIT = 30;           // 置くときは30分
@@ -35,10 +37,10 @@ const store = {
 const DEFAULT_SETTINGS = {
   studyMin: 120, jukuStudyMin: 60,
   juku: [],
-  dinner: { start: "19:00", dur: 30 },
+  dinner: { start: "18:30", dur: 30 },
   lunch: { start: "12:00", dur: 45 },
   bath: { start: "20:30", dur: 30 },
-  screenMode: "together", screenLimit: 60,
+  screenLimit: 60,
 };
 let S = Object.assign({}, DEFAULT_SETTINGS, store.get("settings", {}));
 const firstRun = !store.get("settings", null);
@@ -65,6 +67,9 @@ function loadDay(date) {
   const key = "day-" + ymd(date);
   let rec = store.get(key, null);
   if (!rec) { rec = { blocks: [] }; makeAuto(date, rec); store.set(key, rec); }
+  else if (ymd(date) >= ymd(today0()) && !(Array.isArray(rec.seeded) && SEEDS.every((t) => rec.seeded.includes(t)))) {
+    makeAuto(date, rec); store.set(key, rec); // 自動で入れる種類が増えたとき
+  }
   return rec;
 }
 function saveDay() { store.set("day-" + ymd(cur), day); }
@@ -81,20 +86,26 @@ function fits(s, d, skipId) {
    すでにある自分の予定は残し、塾とぶつかるものだけ外す。 */
 function makeAuto(date, rec) {
   const [a, z] = range(date, rec);
-  const keep = rec.blocks.filter((b) => !b.auto);
+  const inRange = (b) => b.s >= a && b.s + b.d <= z;
+  const lostSeeds = rec.blocks.filter((b) => b.seed && !inRange(b)).map((b) => b.seed);
+  const keep = rec.blocks.filter((b) => !b.auto && inRange(b));
   const out = [];
   // 塾（最優先）と前後30分の移動
-  const jk = S.juku.filter((j) => Number(j.dow) === date.getDay());
+  const jk = S.juku.filter((j) => Number(j.dow) === date.getDay()).map((j) => ({ ...j, t: "juku" }));
+  // その週だけの予定（週のはじめに聞く）：土曜の塾・日曜の模試
+  const wk = store.get("wk-" + ymd(mondayOf(date)), null);
+  if (wk && wk.satJuku && date.getDay() === 6) jk.push({ ...SAT_JUKU, t: "juku", name: "塾（土曜）" });
+  if (wk && wk.sunMoshi && date.getDay() === 0) jk.push({ ...SUN_MOSHI, t: "moshi" });
   for (const j of jk) {
     let s = Math.max(a, toMin(j.start)), e = Math.min(z, toMin(j.end));
     if (e <= s) continue;
-    out.push({ id: newId(), t: "juku", s, d: e - s, auto: true });
+    out.push({ id: newId(), t: j.t, s, d: e - s, auto: true, name: j.name });
     const b0 = Math.max(a, s - 30); if (b0 < s) out.push({ id: newId(), t: "move", s: b0, d: s - b0, auto: true });
     const e1 = Math.min(z, e + 30); if (e1 > e) out.push({ id: newId(), t: "move", s: e, d: e1 - e, auto: true });
   }
   // 塾・移動とぶつかる自分の予定は外す
   let removed = 0;
-  const kept = keep.filter((b) => { const hit = out.some((o) => b.s < o.s + o.d && o.s < b.s + b.d); if (hit) removed++; return !hit; });
+  const kept = keep.filter((b) => { const hit = out.some((o) => b.s < o.s + o.d && o.s < b.s + b.d); if (hit) { if (b.seed) lostSeeds.push(b.seed); else removed++; } return !hit; });
   rec.blocks = kept.concat(out);
   // ごはん・お風呂：決めた時間に入れる。ふさがっていたら、あとの空いている時間へ
   const fixed = [];
@@ -107,31 +118,59 @@ function makeAuto(date, rec) {
       if (!overlaps(rec.blocks, s, d)) { rec.blocks.push({ id: newId(), t: f.t, s, d, auto: true, name: f.name }); break; }
     }
   }
+  // 数学と英語は毎日1コマずつ、空いているところへ自動で入れる（はじめての日と、外れたとき）
+  // seeded：もう入れたことのある種類（あとから増えた種類は、作ってある日にも入れる）
+  const done_ = rec.seeded === true ? ["suu", "ei"] : (rec.seeded || []);
+  const seeds = SEEDS.filter((t) => !done_.includes(t)).concat(lostSeeds);
+  for (const t of seeds) placeFirstFree(rec, t, a, z);
+  rec.seeded = SEEDS.slice();
   return removed;
+}
+
+const SEEDS = ["suu", "ei", "eiapp"];
+const SAT_JUKU = { start: "17:30", end: "18:50" };   // 土曜の塾（不定期・時間は固定）
+const SUN_MOSHI = { start: "09:40", end: "12:20" };  // 日曜の模試
+function chainIn(blocks, s, dir) {
+  let total = 0, t = s;
+  for (;;) {
+    const b = blocks.find((x) => TYPES[x.t].cat === "study" && (dir < 0 ? x.s + x.d === t : x.s === t));
+    if (!b) return total; total += b.d; t = dir < 0 ? b.s : b.s + b.d;
+  }
+}
+function placeFirstFree(rec, t, a, z) {
+  for (let s = a; s + UNIT <= z; s += STEP) {
+    if (overlaps(rec.blocks, s, UNIT)) continue;
+    if (chainIn(rec.blocks, s, -1) + UNIT + chainIn(rec.blocks, s + UNIT, 1) > 60) continue;
+    rec.blocks.push({ id: newId(), t, s, d: UNIT, seed: t });
+    return true;
+  }
+  return false;
 }
 
 /* ===== 勉強の集計 ===== */
 const isStudy = (b) => TYPES[b.t].cat === "study";
-const hasJuku = (rec) => rec.blocks.some((b) => b.t === "juku");
+const hasJuku = (rec) => rec.blocks.some((b) => TYPES[b.t].cat === "juku");
 const targetOf = (rec) => (hasJuku(rec) ? S.jukuStudyMin : S.studyMin);
 function dayStats(rec) {
   let plan = 0, done = 0;
   for (const b of rec.blocks) if (isStudy(b)) { plan += b.d; if (b.done) done += b.d; }
   return { plan, done, target: targetOf(rec) };
 }
+/* 今週（月〜日）に置いたコマを科目ごとに数える。まだ開いていない日もここで作る */
 function weekStats() {
-  let target = 0, done = 0;
+  let target = 0, plan = 0, done = 0;
+  const by = {}; STUDY.forEach((t) => (by[t] = { plan: 0, done: 0 }));
   const mon = mondayOf(cur);
   for (let i = 0; i < 7; i++) {
     const dt = addDays(mon, i);
-    const rec = ymd(dt) === ymd(cur) ? day : store.get("day-" + ymd(dt), null);
-    if (rec) { const st = dayStats(rec); target += st.target; done += st.done; }
-    else { // まだ開いていない日は設定から目安を出す
-      const j = S.juku.some((x) => Number(x.dow) === dt.getDay());
-      target += j ? S.jukuStudyMin : S.studyMin;
+    const rec = ymd(dt) === ymd(cur) ? day : loadDay(dt);
+    target += targetOf(rec);
+    for (const b of rec.blocks) if (isStudy(b)) {
+      plan += b.d; by[b.t].plan += b.d;
+      if (b.done) { done += b.d; by[b.t].done += b.d; }
     }
   }
-  return { target, done, left: Math.max(0, target - done) };
+  return { target, plan, done, left: Math.max(0, plan - done), by, mon };
 }
 
 /* ===== 画面 ===== */
@@ -158,9 +197,10 @@ function renderTop() {
     <div class="sumbox"><div class="lbl">きょうの勉強（目標 ${dur(st.target)}）</div>
       <div class="val">${dur(st.plan)}<small> 予定 ／ できた ${dur(st.done)}</small></div>
       <div class="bar"><i class="plan" style="width:${pct(st.plan, st.target)}%"></i><i class="done" style="width:${pct(st.done, st.target)}%"></i></div></div>
-    <div class="sumbox"><div class="lbl">今週の勉強 のこり</div>
-      <div class="val">${dur(wk.left)}<small> ／ ${dur(wk.target)}</small></div>
-      <div class="bar"><i class="left" style="width:${pct(wk.left, wk.target)}%"></i></div></div>`;
+    <button class="sumbox weekbox" type="button" id="weekBtn"><div class="lbl">今週の勉強 のこり ▸</div>
+      <div class="val">${dur(wk.left)}<small> ／ 予定 ${dur(wk.plan)}</small></div>
+      <div class="bar"><i class="left" style="width:${pct(wk.left, wk.plan)}%"></i></div></button>`;
+  $("weekBtn").onclick = openWeek;
   const off = isOff(cur, day);
   const flag = document.createElement("div");
   flag.className = "dayflag";
@@ -297,7 +337,7 @@ function fitsAt(t, s) {
 }
 
 function screenUsed(t) {
-  return day.blocks.filter((b) => (S.screenMode === "together" ? (b.t === "tv" || b.t === "pc") : b.t === t)).reduce((n, b) => n + b.d, 0);
+  return day.blocks.filter((b) => b.t === "tv" || b.t === "pc").reduce((n, b) => n + b.d, 0);
 }
 
 function place(t, s) {
@@ -309,7 +349,7 @@ function place(t, s) {
     day.blocks.push({ id: newId(), t, s: p.s, d: UNIT });
   } else {
     if ((t === "tv" || t === "pc") && screenUsed(t) + UNIT > S.screenLimit) {
-      toast(S.screenMode === "together" ? "テレビとパソコンは合わせて1日1時間まで" : TYPES[t].label + "は1日1時間まで"); return;
+      toast("テレビとパソコンは合わせて1日1時間まで"); return;
     }
     const x = fitsAt(t, s);
     if (x == null) { toast("そこには入りません。空いている時間をえらんでね"); return; }
@@ -456,9 +496,61 @@ function act(b, a) {
   } else if (a === "move") { moving = b; picked = null; closeSheet(); render(); return; }
   else if (a === "del") {
     day.blocks = day.blocks.filter((x) => x.id !== b.id);
-    if (b.t === "juku") day.blocks = day.blocks.filter((x) => !(x.t === "move" && (x.s + x.d === b.s || x.s === b.s + b.d)));
+    if (TYPES[b.t].cat === "juku") day.blocks = day.blocks.filter((x) => !(x.t === "move" && (x.s + x.d === b.s || x.s === b.s + b.d)));
   }
   closeSheet(); saveDay(); render();
+}
+
+function openWeek() {
+  const wk = weekStats(), end = addDays(wk.mon, 6);
+  const max = Math.max(60, ...STUDY.map((t) => wk.by[t].plan));
+  const rows = STUDY.map((t) => {
+    const r = wk.by[t], T = TYPES[t];
+    return `<tr><th><span class="dot" style="background:${T.c}"></span>${T.label}</th>
+      <td class="wbar"><div class="bar big">${r.plan ? `<i class="plan" style="width:${(r.plan / max) * 100}%;background:${T.bg};border:1px solid ${T.c}"></i>` : ""}${r.done ? `<i class="done" style="width:${(r.done / max) * 100}%;background:${T.c}"></i>` : ""}</div></td>
+      <td class="num">${r.plan ? dur(r.plan) : "−"}</td><td class="num">${r.done ? dur(r.done) : "−"}</td></tr>`;
+  }).join("");
+  openSheet(`<h2>今週の勉強</h2><div class="sub">${wk.mon.getMonth() + 1}/${wk.mon.getDate()}（月）〜${end.getMonth() + 1}/${end.getDate()}（日）　置いたコマの合計</div>
+    <table class="wtable"><thead><tr><th>科目</th><th></th><th class="num">予定</th><th class="num">できた</th></tr></thead>
+    <tbody>${rows}</tbody>
+    <tfoot><tr><th>合計</th><td></td><td class="num">${dur(wk.plan)}</td><td class="num">${dur(wk.done)}</td></tr></tfoot></table>
+    <p class="note">1日の勉強時間の目安を合わせると ${dur(wk.target)}（予定との差 ${wk.plan >= wk.target ? "なし" : dur(wk.target - wk.plan) + " たりない"}）</p>
+    <div class="btns"><button class="btn wide" type="button" id="wkAsk">土曜の塾・日曜の模試を変える</button><button class="btn wide" data-close type="button">とじる</button></div>`, (el) => {
+    el.querySelector("#wkAsk").onclick = () => askWeek(wk.mon);
+  });
+}
+
+/* 週のはじめに聞く：土曜の塾・日曜の模試 */
+function maybeAskWeek() {
+  const mon = mondayOf(today0());
+  if (!store.get("wk-" + ymd(mon), null)) askWeek(mon);
+}
+function askWeek(mon) {
+  const key = "wk-" + ymd(mon);
+  const prev = store.get(key, null) || { satJuku: false, sunMoshi: false };
+  const ans = { ...prev };
+  const sat = addDays(mon, 5), sun = addDays(mon, 6);
+  const md = (d) => `${d.getMonth() + 1}/${d.getDate()}`;
+  const q = (k, title, time) => `<div class="sec"><h3>${title}</h3><p class="note">${time}　前後30分は移動・準備</p>
+    <div class="btns"><button class="btn yn" type="button" data-k="${k}" data-v="1">ある</button><button class="btn yn" type="button" data-k="${k}" data-v="0">ない</button></div></div>`;
+  openSheet(`<h2>今週の予定をつくる</h2><div class="sub">${md(mon)}（月）〜${md(sun)}（日）</div>
+    ${q("satJuku", `土曜（${md(sat)}）の塾はある？`, "17:30〜18:50")}
+    ${q("sunMoshi", `日曜（${md(sun)}）の模試はある？`, "9:40〜12:20")}
+    <div class="btns"><button class="btn primary wide" type="button" id="wkOk">これで決定</button></div>`, (el) => {
+    const paint = () => el.querySelectorAll(".yn").forEach((b) => b.classList.toggle("on", ans[b.dataset.k] === (b.dataset.v === "1")));
+    el.querySelectorAll(".yn").forEach((b) => b.onclick = () => { ans[b.dataset.k] = b.dataset.v === "1"; paint(); });
+    paint();
+    $("wkOk").onclick = () => {
+      store.set(key, ans);
+      let removed = 0;
+      for (const d of [sat, sun]) {
+        const rec = ymd(d) === ymd(cur) ? day : loadDay(d);
+        removed += makeAuto(d, rec); store.set("day-" + ymd(d), rec);
+      }
+      day = loadDay(cur); closeSheet(); render();
+      toast("今週の予定をつくりました" + (removed ? `（ぶつかった予定を${removed}件外しました）` : ""));
+    };
+  });
 }
 
 function swapSheet(b) {
@@ -506,13 +598,10 @@ function openSettings() {
     <div class="sec"><h3>塾（毎週）</h3><p class="note">前後30分は移動・準備で自動的にあけます</p>
       <div id="jlist">${S.juku.map(jrow).join("")}</div>
       <button class="btn wide" type="button" id="addJ">＋ 塾を追加</button></div>
-    <div class="sec"><h3>ごはん・お風呂</h3><p class="note">毎日この時間に入ります。その日の予定画面で15分ずつずらせます</p>
+    <div class="sec"><h3>ごはん・お風呂</h3><p class="note">毎日この時間に入ります（塾とかさなる日は塾の後へ）。その日の予定画面で15分ずつずらせます</p>
       <div class="frow"><label>夜ごはん</label><input type="time" step="900" data-k="dinner.start" value="${S.dinner.start}">${sel("dinner.dur", S.dinner.dur, lens)}</div>
       <div class="frow"><label>昼ごはん<br><small>（休みの日）</small></label><input type="time" step="900" data-k="lunch.start" value="${S.lunch.start}">${sel("lunch.dur", S.lunch.dur, lens)}</div>
       <div class="frow"><label>お風呂</label><input type="time" step="900" data-k="bath.start" value="${S.bath.start}">${sel("bath.dur", S.bath.dur, lens)}</div></div>
-    <div class="sec"><h3>テレビ・パソコン</h3>
-      <div class="radio"><label><input type="radio" name="scr" value="together" ${S.screenMode === "together" ? "checked" : ""}>合わせて1日1時間</label>
-      <label><input type="radio" name="scr" value="each" ${S.screenMode === "each" ? "checked" : ""}>それぞれ1日1時間</label></div></div>
     <button class="btn wide" type="button" id="closeSet">保存しないでもどる</button>
   </div>`;
   el.hidden = false;
@@ -531,7 +620,6 @@ function openSettings() {
       const v = x.tagName === "SELECT" ? Number(x.value) : x.value;
       if (k2) ns[k1][k2] = v; else ns[k1] = v;
     });
-    ns.screenMode = el.querySelector("input[name=scr]:checked").value;
     ns.juku = jl().filter((j) => j.start && j.end && toMin(j.end) > toMin(j.start));
     if (jl().length !== ns.juku.length) { toast("塾の時間を確かめてね（終わりが始まりより後）"); return; }
     S = ns; store.set("settings", S);
@@ -549,6 +637,7 @@ function openSettings() {
     day = loadDay(cur);
     el.hidden = true; render();
     toast("保存しました" + (removed ? `（塾とぶつかった予定を${removed}件外しました）` : ""));
+    maybeAskWeek();
   };
 }
 
@@ -568,13 +657,13 @@ $("setBtn").onclick = openSettings;
 // 日付がかわったら、きょうに合わせる・いまの線を動かす
 let lastDay = ymd(today0());
 setInterval(() => {
-  if (ymd(today0()) !== lastDay) { lastDay = ymd(today0()); go(today0()); }
+  if (ymd(today0()) !== lastDay) { lastDay = ymd(today0()); go(today0()); maybeAskWeek(); }
   else if ($("sheet").hidden && !picked && !moving) renderTimeline();
 }, 60000);
 
 render();
 scrollStart();
-if (firstRun) openSettings();
+if (firstRun) openSettings(); else maybeAskWeek();
 
 /* ===== オフラインで使うしくみ ===== */
 if ("serviceWorker" in navigator && location.protocol === "https:") {
