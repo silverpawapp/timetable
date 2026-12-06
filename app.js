@@ -804,6 +804,8 @@ function openSettings() {
     ${firstRun ? `<p class="note">はじめに、塾・ごはん・お風呂の時間を入れてね。入れた時間は毎日自動で予定に入ります。</p>` : ""}
     <div class="sec"><h3>学校の日の時間帯</h3><p class="note">この時間の中で予定を立てます（年度ごとに確認します）。休みの日は9:00〜22:00</p>
       ${rangeFields()}</div>
+    <div class="sec"><h3>毎日やる科目（${MAX_DAILY}つまで）</h3><p class="note">選んだ科目は毎日1コマずつ自動で入ります。週のはじめの確認でも変えられます</p>
+      <div class="subjects">${STUDY.map((t) => `<button class="chip dchip" type="button" data-st="${t}" style="--c:${TYPES[t].c};--bg2:${TYPES[t].bg}">${TYPES[t].label}</button>`).join("")}</div></div>
     <div class="sec"><h3>1日の勉強時間</h3><p class="note">塾の宿題・学校の宿題もふくみます</p>
       <div class="frow"><label>塾のない日</label>${sel("studyMin", S.studyMin, mins)}</div>
       <div class="frow"><label>塾のある日</label>${sel("jukuStudyMin", S.jukuStudyMin, mins)}</div></div>
@@ -824,7 +826,7 @@ function openSettings() {
         <li><b>Galaxyの場合</b>：設定 → モードとルーチン → ルーチン で、時刻を条件にして「アプリを開く」でこのアプリを選ぶと、自動で開けます（アプリ一覧に出ているときだけ）</li>
         <li>このアプリのアイコンをホーム画面の1ページ目に置くと、すぐ開けます</li>
       </ul></div>
-    <button class="btn wide" type="button" id="closeSet">保存しないでもどる</button>
+    <div class="btns"><button class="btn primary" type="button" id="saveSet2">保存</button><button class="btn" type="button" id="closeSet">保存しないでもどる</button></div>
   </div>`;
   el.hidden = false;
   const jl = () => [...el.querySelectorAll(".jrow")].map((r) => ({ dow: Number(r.querySelector("[data-j=dow]").value), start: r.querySelector("[data-j=start]").value, end: r.querySelector("[data-j=end]").value }));
@@ -836,11 +838,24 @@ function openSettings() {
     $("jlist").appendChild(div.firstElementChild); rebindJ();
   };
   $("closeSet").onclick = () => { el.hidden = true; };
+  // 毎日やる科目（いまの週の選び方を出す）
+  const sdaily = dailyFor(today0()).slice();
+  const paintS = () => el.querySelectorAll("[data-st]").forEach((c) => c.classList.toggle("sel", sdaily.includes(c.dataset.st)));
+  el.querySelectorAll("[data-st]").forEach((c) => c.onclick = () => {
+    const t = c.dataset.st, i = sdaily.indexOf(t);
+    if (i >= 0) sdaily.splice(i, 1);
+    else if (sdaily.length >= MAX_DAILY) { toast(`毎日やる科目は${MAX_DAILY}つまでです。先にどれかをはずしてね`); return; }
+    else sdaily.push(t);
+    paintS();
+  });
+  paintS();
   $("expBtn").onclick = exportData;
   $("impBtn").onclick = () => $("impFile").click();
   $("impFile").onchange = (e) => { const f = e.target.files[0]; if (f) { el.hidden = true; importData(f); } e.target.value = ""; };
+  $("saveSet2").onclick = () => $("saveSet").onclick();
   $("saveSet").onclick = () => {
     const ns = JSON.parse(JSON.stringify(S));
+    ns.daily = sdaily.slice();
     el.querySelectorAll("[data-k]").forEach((x) => {
       const [k1, k2] = x.dataset.k.split(".");
       const v = x.tagName === "SELECT" ? Number(x.value) : x.value;
@@ -853,6 +868,9 @@ function openSettings() {
     if (firstRun || JSON.stringify(r.by) !== JSON.stringify(S.wdStartByDow) || r.end !== S.wdEnd) ns.rangeYear = fiscalYear(today0());
     const jukuChanged = JSON.stringify(ns.juku) !== JSON.stringify(S.juku);
     S = ns; store.set("settings", S);
+    // 毎日やる科目は、いまの週にもすぐ反映する
+    const wkKey = "wk-" + ymd(mondayOf(today0())), w0 = store.get(wkKey, null);
+    if (w0 && !sameSet(w0.daily, S.daily)) { w0.daily = S.daily.slice(); store.set(wkKey, w0); }
     // 塾の登録を変えたら、今週の確認はやり直し（設定どおりにもどす）
     if (jukuChanged) {
       const w = store.get("wk-" + ymd(mondayOf(today0())), null);
