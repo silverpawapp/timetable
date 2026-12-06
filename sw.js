@@ -1,5 +1,5 @@
 /* 電波がなくても使えるようにするしくみ。直したら VERSION を上げる */
-const VERSION = "2026-12-06i";
+const VERSION = "2026-12-06l";
 const CACHE = "kyou-" + VERSION;
 const SHELL = ["./", "index.html", "style.css", "app.js", "manifest.webmanifest",
   "icons/icon-180.png", "icons/icon-192.png", "icons/icon-512.png", "icons/icon-maskable-512.png",

@@ -36,14 +36,22 @@ const store = {
 };
 const DEFAULT_SETTINGS = {
   studyMin: 120, jukuStudyMin: 60,
-  wdStart: "15:00", wdEnd: "22:00",   // 平日（学校の日）の時間帯。年度ごとに確認する
-  juku: [],
+  wdStart: "17:00", wdEnd: "22:00",   // 平日（学校の日）の時間帯。年度ごとに確認する（wdStart は土日を学校の日にしたとき用）
+  wdStartByDow: { 1: "17:00", 2: "16:00", 3: "16:00", 4: "17:00", 5: "17:00" }, // 曜日ごとの開始
+  juku: [ // 初期の塾（火・木・金）
+    { dow: 2, start: "16:30", end: "17:30" },
+    { dow: 4, start: "19:30", end: "20:30" },
+    { dow: 5, start: "20:00", end: "21:00" },
+  ],
   dinner: { start: "18:30", dur: 30 },
   lunch: { start: "12:00", dur: 45 },
   bath: { start: "20:30", dur: 30 },
   screenLimit: 60,
 };
 let S = Object.assign({}, DEFAULT_SETTINGS, store.get("settings", {}));
+const needRangeMigrate = !firstRunCheck() && !(store.get("settings", {}) || {}).wdStartByDow; // 曜日ごとの開始ができる前の版から
+function firstRunCheck() { return !store.get("settings", null); }
+S.wdStartByDow = Object.assign({}, DEFAULT_SETTINGS.wdStartByDow, S.wdStartByDow || {});
 const firstRun = !store.get("settings", null);
 
 /* ===== 時間の道具 ===== */
@@ -62,7 +70,22 @@ function isOff(date, rec) {
   if (rec && typeof rec.holiday === "boolean") return rec.holiday;
   return date.getDay() === 0 || date.getDay() === 6;
 }
-function range(date, rec) { return isOff(date, rec) ? [9 * 60, 22 * 60] : [toMin(S.wdStart), toMin(S.wdEnd)]; }
+const wdStartOf = (dow) => S.wdStartByDow[dow] || S.wdStart;
+function range(date, rec) { return isOff(date, rec) ? [9 * 60, 22 * 60] : [toMin(wdStartOf(date.getDay())), toMin(S.wdEnd)]; }
+/* 学校の日の時間帯の入力欄（曜日ごとの開始＋共通の終わり） */
+function rangeFields() {
+  return [1, 2, 3, 4, 5].map((d) => `<div class="frow"><label>${DOW[d]}曜の開始</label><input type="time" step="900" data-r="${d}" value="${wdStartOf(d)}"></div>`).join("")
+    + `<div class="frow"><label>終わり（毎日）</label><input type="time" step="900" data-r="end" value="${S.wdEnd}"></div>`;
+}
+function readRange(el) {
+  const by = {}, end = el.querySelector("[data-r=end]").value;
+  for (const d of [1, 2, 3, 4, 5]) {
+    const v = el.querySelector(`[data-r="${d}"]`).value;
+    if (!(v && end && toMin(end) > toMin(v))) { toast(`${DOW[d]}曜の時間帯を確かめてね（終わりが始まりより後）`); return null; }
+    by[d] = v;
+  }
+  return { by, end };
+}
 const MAX_JUKU = 5;
 const fiscalYear = (d) => (d.getMonth() >= 3 ? d.getFullYear() : d.getFullYear() - 1); // 4月はじまり
 
@@ -216,7 +239,7 @@ function renderTop() {
   const off = isOff(cur, day);
   const flag = document.createElement("div");
   flag.className = "dayflag";
-  flag.innerHTML = `<button class="chipbtn ${off ? "on" : ""}" type="button" id="offBtn">${off ? "休みの日（9:00〜22:00）" : `学校の日（${S.wdStart.replace(/^0/, "")}〜${S.wdEnd.replace(/^0/, "")}）`}</button><span>タップで切りかえ</span>`;
+  flag.innerHTML = `<button class="chipbtn ${off ? "on" : ""}" type="button" id="offBtn">${off ? "休みの日（9:00〜22:00）" : `学校の日（${fmt(range(cur, day)[0])}〜${fmt(range(cur, day)[1])}）`}</button><span>タップで切りかえ</span>`;
   document.querySelectorAll(".dayflag").forEach((el) => el.remove());
   $("summary").after(flag);
   $("offBtn").onclick = () => {
@@ -677,18 +700,24 @@ function importData(file) {
   r.readAsText(file);
 }
 
+/* アラームの目安：曜日ごとの開始10分前を、同じ時刻どうしでまとめて書く */
+function alarmText() {
+  const g = {};
+  for (const d of [1, 2, 3, 4, 5]) { const t = fmt(toMin(wdStartOf(d)) - 10); (g[t] ||= []).push(DOW[d]); }
+  return Object.entries(g).sort((a, b) => toMin(a[0]) - toMin(b[0])).map(([t, ds]) => `${ds.join("・")} <b>${t}</b>`).join("、");
+}
+
 /* 年度のはじめに聞く：平日の予定の時間帯 */
 function maybeAskYear() {
   if (S.rangeYear === fiscalYear(today0())) return false;
   const fy = fiscalYear(today0());
   openSheet(`<h2>${fy}年度の時間帯</h2><div class="sub">学校の日に予定を立てる時間を確かめてね（年度ごとに聞きます）</div>
-    <div class="frow"><label>学校の日</label><input type="time" step="900" id="yStart" value="${S.wdStart}"> 〜 <input type="time" step="900" id="yEnd" value="${S.wdEnd}"></div>
+    ${rangeFields()}
     <p class="note">休みの日は 9:00〜22:00 です</p>
-    <div class="btns"><button class="btn primary wide" type="button" id="yOk">これで決定</button></div>`, () => {
+    <div class="btns"><button class="btn primary wide" type="button" id="yOk">これで決定</button></div>`, (el) => {
     $("yOk").onclick = () => {
-      const a = $("yStart").value, z = $("yEnd").value;
-      if (!(a && z && toMin(z) > toMin(a))) { toast("時間を確かめてね（終わりが始まりより後）"); return; }
-      S.wdStart = a; S.wdEnd = z; S.rangeYear = fy; store.set("settings", S);
+      const r = readRange(el); if (!r) return;
+      S.wdStartByDow = r.by; S.wdEnd = r.end; S.rangeYear = fy; store.set("settings", S);
       const n = reapplyFuture(); day = loadDay(cur); closeSheet(); render();
       toast("決定しました" + (n ? `（時間帯の外の予定を${n}件外しました）` : ""));
       maybeAskWeek();
@@ -750,7 +779,7 @@ function openSettings() {
     <h2>設定 <button class="btn primary" type="button" id="saveSet">保存</button></h2>
     ${firstRun ? `<p class="note">はじめに、塾・ごはん・お風呂の時間を入れてね。入れた時間は毎日自動で予定に入ります。</p>` : ""}
     <div class="sec"><h3>学校の日の時間帯</h3><p class="note">この時間の中で予定を立てます（年度ごとに確認します）。休みの日は9:00〜22:00</p>
-      <div class="frow"><input type="time" step="900" data-k="wdStart" value="${S.wdStart}"> 〜 <input type="time" step="900" data-k="wdEnd" value="${S.wdEnd}"></div></div>
+      ${rangeFields()}</div>
     <div class="sec"><h3>1日の勉強時間</h3><p class="note">塾の宿題・学校の宿題もふくみます</p>
       <div class="frow"><label>塾のない日</label>${sel("studyMin", S.studyMin, mins)}</div>
       <div class="frow"><label>塾のある日</label>${sel("jukuStudyMin", S.jukuStudyMin, mins)}</div></div>
@@ -767,7 +796,7 @@ function openSettings() {
     <div class="sec"><h3>ヒント：決まった時間にアプリを開くには</h3>
       <p class="note">このアプリは自分で起動できません。スマホの機能で、予定の始まる10分前に知らせるようにしましょう</p>
       <ul class="tips">
-        <li><b>時計アプリのアラーム</b>：学校の日は <b>${fmt(toMin(S.wdStart) - 10)}</b>、休みの日は <b>8:50</b> にアラームをかけ、名前を「きょうの予定をひらく」にする</li>
+        <li><b>時計アプリのアラーム</b>：学校の日は ${alarmText()}、休みの日は <b>8:50</b> にアラームをかけ、名前を「きょうの予定をひらく」にする</li>
         <li><b>Galaxyの場合</b>：設定 → モードとルーチン → ルーチン で、時刻を条件にして「アプリを開く」でこのアプリを選ぶと、自動で開けます（アプリ一覧に出ているときだけ）</li>
         <li>このアプリのアイコンをホーム画面の1ページ目に置くと、すぐ開けます</li>
       </ul></div>
@@ -795,8 +824,9 @@ function openSettings() {
     });
     ns.juku = jl().filter((j) => j.start && j.end && toMin(j.end) > toMin(j.start));
     if (jl().length !== ns.juku.length) { toast("塾の時間を確かめてね（終わりが始まりより後）"); return; }
-    if (!(ns.wdStart && ns.wdEnd && toMin(ns.wdEnd) > toMin(ns.wdStart))) { toast("学校の日の時間帯を確かめてね"); return; }
-    if (firstRun || ns.wdStart !== S.wdStart || ns.wdEnd !== S.wdEnd) ns.rangeYear = fiscalYear(today0());
+    const r = readRange(el); if (!r) return;
+    ns.wdStartByDow = r.by; ns.wdEnd = r.end;
+    if (firstRun || JSON.stringify(r.by) !== JSON.stringify(S.wdStartByDow) || r.end !== S.wdEnd) ns.rangeYear = fiscalYear(today0());
     const jukuChanged = JSON.stringify(ns.juku) !== JSON.stringify(S.juku);
     S = ns; store.set("settings", S);
     // 塾の登録を変えたら、今週の確認はやり直し（設定どおりにもどす）
@@ -827,6 +857,7 @@ setInterval(() => {
   else if ($("sheet").hidden && !picked && !moving) renderTimeline();
 }, 60000);
 
+if (needRangeMigrate) { store.set("settings", S); reapplyFuture(); day = loadDay(cur); }
 render();
 scrollStart();
 if (firstRun) openSettings(); else startupAsk();
