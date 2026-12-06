@@ -127,3 +127,10 @@ select, input[type=time] { font: inherit; font-size: 16px; padding: 6px 8px; bor
 .bar.big { height: 14px; border-radius: 7px; }
 .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; }
 .panel .note { font-size: 13px; color: var(--sub); }
+
+/* 今週の塾の確認 */
+.jrow.wk { flex-wrap: wrap; }
+.jrow.wk { border-top: 1px solid var(--line); padding-top: 8px; }
+.jrow.wk .jd { flex-basis: 100%; font-weight: 700; }
+.jrow.wk .btn.off { min-height: 40px; padding: 4px 12px; }
+.jrow.wk.isoff input { opacity: .35; text-decoration: line-through; }
