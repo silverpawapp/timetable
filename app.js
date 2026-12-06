@@ -47,6 +47,7 @@ const DEFAULT_SETTINGS = {
   lunch: { start: "12:00", dur: 45 },
   bath: { start: "20:30", dur: 30 },
   screenLimit: 60,
+  daily: ["suu", "ei", "eiapp"],   // 毎日やる科目（自動で1コマずつ入る。3つまで）
 };
 let S = Object.assign({}, DEFAULT_SETTINGS, store.get("settings", {}));
 const needRangeMigrate = !firstRunCheck() && !(store.get("settings", {}) || {}).wdStartByDow; // 曜日ごとの開始ができる前の版から
@@ -93,8 +94,8 @@ function loadDay(date) {
   const key = "day-" + ymd(date);
   let rec = store.get(key, null);
   if (!rec) { rec = { blocks: [] }; makeAuto(date, rec); store.set(key, rec); }
-  else if (ymd(date) >= ymd(today0()) && !(Array.isArray(rec.seeded) && SEEDS.every((t) => rec.seeded.includes(t)))) {
-    makeAuto(date, rec); store.set(key, rec); // 自動で入れる種類が増えたとき
+  else if (ymd(date) >= ymd(today0()) && !sameSet(rec.seeded, dailyFor(date))) {
+    makeAuto(date, rec); store.set(key, rec); // 毎日やる科目を変えたとき
   }
   return rec;
 }
@@ -113,6 +114,9 @@ function fits(s, d, skipId) {
 function makeAuto(date, rec) {
   const [a, z] = range(date, rec);
   const inRange = (b) => b.s >= a && b.s + b.d <= z;
+  // 毎日やる科目からはずした科目は消す（できたスタンプがあるもの・科目をかえたものは残す）
+  const sel = dailyFor(date);
+  rec.blocks = rec.blocks.filter((b) => !(b.seed && b.t === b.seed && !sel.includes(b.seed) && !b.done));
   const lostSeeds = rec.blocks.filter((b) => b.seed && !inRange(b)).map((b) => b.seed);
   let removed = rec.blocks.filter((b) => !b.auto && !b.seed && !inRange(b)).length; // 時間帯の外になった予定
   const keep = rec.blocks.filter((b) => !b.auto && inRange(b));
@@ -153,16 +157,22 @@ function makeAuto(date, rec) {
       if (!overlaps(rec.blocks, s, d)) { rec.blocks.push({ id: newId(), t: f.t, s, d, auto: true, name: f.name }); break; }
     }
   }
-  // 数学と英語は毎日1コマずつ、空いているところへ自動で入れる（はじめての日と、外れたとき）
-  // seeded：もう入れたことのある種類（あとから増えた種類は、作ってある日にも入れる）
+  // 毎日やる科目（3つまで）は1コマずつ、空いているところへ自動で入れる（はじめての日・新しく選んだとき・外れたとき）
+  // seeded：その日にもう入れたことのある科目（自分で消したものは入れ直さない）
   const done_ = rec.seeded === true ? ["suu", "ei"] : (rec.seeded || []);
-  const seeds = SEEDS.filter((t) => !done_.includes(t)).concat(lostSeeds);
+  const seeds = sel.filter((t) => !done_.includes(t)).concat(lostSeeds.filter((t) => sel.includes(t)));
   for (const t of seeds) placeFirstFree(rec, t, a, z);
-  rec.seeded = SEEDS.slice();
+  rec.seeded = sel.slice();
   return removed;
 }
 
-const SEEDS = ["suu", "ei", "eiapp"];
+const MAX_DAILY = 3;
+/* その週の「毎日やる科目」。週のはじめの確認で選ぶ。まだなら前の週に選んだもの（はじめは数学・英語・英単語） */
+function dailyFor(date) {
+  const wk = store.get("wk-" + ymd(mondayOf(date)), null);
+  return wk && Array.isArray(wk.daily) ? wk.daily : S.daily;
+}
+const sameSet = (x, y) => Array.isArray(x) && Array.isArray(y) && x.length === y.length && x.every((t) => y.includes(t));
 const SAT_JUKU = { start: "17:30", end: "18:50" };   // 土曜の塾（不定期・時間は固定）
 const SUN_MOSHI = { start: "09:40", end: "12:20" };  // 日曜の模試
 function chainIn(blocks, s, dir) {
@@ -588,7 +598,11 @@ function askWeek(mon) {
   const q = (k, title, note, yes = "ある", no = "ない") => `<div class="sec"><h3>${title}</h3><p class="note">${note}</p>
     <div class="btns"><button class="btn yn" type="button" data-k="${k}" data-v="1">${yes}</button><button class="btn yn" type="button" data-k="${k}" data-v="0">${no}</button></div></div>`;
   ans.copyLast = false;
+  const daily = (Array.isArray(prev.daily) ? prev.daily : S.daily).slice();
+  const dchips = STUDY.map((t) => `<button class="chip dchip" type="button" data-dt="${t}" style="--c:${TYPES[t].c};--bg2:${TYPES[t].bg}">${TYPES[t].label}</button>`).join("");
   openSheet(`<h2>今週の予定をつくる</h2><div class="sub">${md(mon)}（月）〜${md(sun)}（日）</div>
+    <div class="sec"><h3>毎日やる科目（${MAX_DAILY}つまで）</h3><p class="note">選んだ科目は毎日1コマずつ自動で入ります。ほかの科目は自分で置いてね</p>
+      <div class="subjects" id="wkDaily">${dchips}</div></div>
     <div class="sec"><h3>今週の塾の時間</h3><p class="note">ちがう日は時間を直してね。お休みなら「休み」をタップ</p>
       <div id="wkJ">${jrows}</div><p class="note" id="wkNone" ${jk.length ? "hidden" : ""}>登録している塾はありません</p>
       <button class="btn wide" type="button" id="wkAdd">＋ 塾を追加</button></div>
@@ -607,6 +621,15 @@ function askWeek(mon) {
       j.off = !j.off; paint();
     });
     bindOff(); paint();
+    const paintD = () => el.querySelectorAll(".dchip").forEach((c) => c.classList.toggle("sel", daily.includes(c.dataset.dt)));
+    el.querySelectorAll(".dchip").forEach((c) => c.onclick = () => {
+      const t = c.dataset.dt, i = daily.indexOf(t);
+      if (i >= 0) daily.splice(i, 1);
+      else if (daily.length >= MAX_DAILY) { toast(`毎日やる科目は${MAX_DAILY}つまでです。先にどれかをはずしてね`); return; }
+      else daily.push(t);
+      paintD();
+    });
+    paintD();
     $("wkAdd").onclick = () => {
       const j = { dow: 1, start: "17:00", end: "19:00", off: false, extra: true };
       jk.push(j);
@@ -628,7 +651,8 @@ function askWeek(mon) {
       }
       const list = jk.filter((j) => !j.gone).map(({ dow, start, end, off }) => ({ dow, start, end, off }));
       const { copyLast, ...keep } = ans;
-      store.set(key, { ...keep, juku: list });
+      store.set(key, { ...keep, juku: list, daily: daily.slice() });
+      S.daily = daily.slice(); store.set("settings", S); // 次の週もこの選び方から始める
       let removed = 0;
       const t0 = ymd(today0());
       for (let i = 0; i < 7; i++) {
@@ -743,7 +767,7 @@ function swapSheet(b) {
   openSheet(`<h2>科目をかえる</h2><div class="sub">${fmt(b.s)}〜${fmt(b.s + b.d)}</div>
     <div class="subjects">${STUDY.map((t) => `<button class="chip" type="button" data-t="${t}" style="--c:${TYPES[t].c};--bg2:${TYPES[t].bg}">${TYPES[t].label}</button>`).join("")}</div>
     <div class="btns"><button class="btn wide" data-close type="button">やめる</button></div>`, (el) => {
-    el.querySelectorAll(".chip").forEach((c) => c.onclick = () => { b.t = c.dataset.t; closeSheet(); saveDay(); render(); });
+    el.querySelectorAll(".chip").forEach((c) => c.onclick = () => { b.t = c.dataset.t; if (b.seed && b.t !== b.seed) delete b.seed; closeSheet(); saveDay(); render(); });
   });
 }
 

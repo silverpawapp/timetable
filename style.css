@@ -140,3 +140,5 @@ select, input[type=time] { font: inherit; font-size: 16px; padding: 6px 8px; bor
 .tips { margin: 0; padding-left: 1.2em; font-size: 14px; line-height: 1.6; }
 .tips li { margin-bottom: 6px; }
 #closeSet { width: 100%; }
+.dchip.sel { outline: 3px solid var(--accent); outline-offset: 1px; }
+.dchip.sel::before { content: "✓ "; }
