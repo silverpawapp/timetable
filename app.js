@@ -400,7 +400,7 @@ function place(t, s) {
     if (x == null) { toast("そこには入りません。空いている時間をえらんでね"); return; }
     day.blocks.push({ id: newId(), t, s: x, d: UNIT });
   }
-  sfx("tap");
+  sfx("place");
   saveDay(); render();
 }
 
