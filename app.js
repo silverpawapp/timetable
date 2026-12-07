@@ -783,7 +783,7 @@ function closeSheet() { $("sheet").hidden = true; $("sheet").innerHTML = ""; }
 let toastT = 0;
 function toast(msg) { const t = $("toast"); t.textContent = msg; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => (t.hidden = true), 2400); }
 function showStamp() {
-  const s = $("stamp"); s.innerHTML = stampSvg(false); s.hidden = false; sfx("great");
+  const s = $("stamp"); s.innerHTML = stampSvg(false); s.hidden = false; sfx("done");
   setTimeout(() => (s.hidden = true), 1100);
 }
 const sounds = {};
