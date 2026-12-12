@@ -1,6 +1,7 @@
 /* きょうの予定 — 放課後・休日の予定ボード（試作 第1版）
    データはこの端末の中（localStorage）だけに保存する。 */
 "use strict";
+const APP_VERSION = "2026-12-12e"; // sw.js の VERSION と同じにする
 
 /* ===== 予定の種類 ===== */
 const TYPES = {
@@ -22,11 +23,13 @@ const TYPES = {
   pc:     { label: "パソコン", cat: "fun", c: "#d0703a", bg: "#fde8dc" },
   cook:   { label: "料理", cat: "fun", c: "#b8860b", bg: "#fff0d6" },
   free:   { label: "自由時間", cat: "fun", c: "#5a9a5a", bg: "#e6f4e6" },
+  custom: { label: "＋ほかの予定", cat: "fun", c: "#5b7083", bg: "#e7edf2" },
 };
 const STUDY = ["koku", "suu", "ri", "sha", "ei", "eiapp", "jukuhw", "gakuhw"];
-const OTHER = ["juku", "tv", "pc", "cook", "free"];
+const OTHER = ["juku", "tv", "pc", "cook", "free", "custom"];
 const STEP = 15;           // 15分きざみ
 const UNIT = 30;           // 置くときは30分
+const esc = (x) => String(x).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const DOW = ["日", "月", "火", "水", "木", "金", "土"];
 
 /* ===== 保存 ===== */
@@ -307,7 +310,7 @@ function blockEl(b, a) {
   el.style.top = ((b.s - a) / STEP) * ROW + 1 + "px";
   el.style.height = (b.d / STEP) * ROW - 2 + "px";
   el.dataset.id = b.id;
-  const name = b.name || T.label;
+  const name = esc(b.name || T.label);
   el.innerHTML = `<span class="nm">${name}</span><span class="tm">${fmt(b.s)}〜${fmt(b.s + b.d)}</span>` + (b.done ? stampSvg(true) : "");
   return el;
 }
@@ -332,7 +335,7 @@ function renderPalette() {
 function renderHint() {
   const h = $("hint");
   if (picked) { h.innerHTML = `<span>「${TYPES[picked].label}」を置く時間をタップ</span><button type="button" id="hintX">やめる</button>`; h.hidden = false; }
-  else if (moving) { h.innerHTML = `<span>「${moving.name || TYPES[moving.t].label}」をうごかす先をタップ</span><button type="button" id="hintX">やめる</button>`; h.hidden = false; }
+  else if (moving) { h.innerHTML = `<span>「${esc(moving.name || TYPES[moving.t].label)}」をうごかす先をタップ</span><button type="button" id="hintX">やめる</button>`; h.hidden = false; }
   else { h.hidden = true; return; }
   $("hintX").onclick = () => { picked = null; moving = null; render(); };
 }
@@ -345,31 +348,6 @@ function minuteAt(clientY, grabOffsetRows) {
   const y = clientY - r.top - (grabOffsetRows || 0) * ROW;
   let m = a + Math.round(y / ROW) * STEP;
   return Math.max(a, Math.min(z - STEP, m));
-}
-
-function chainBefore(s) {
-  let total = 0, t = s;
-  for (;;) { const b = day.blocks.find((x) => isStudy(x) && x.s + x.d === t); if (!b) return total; total += b.d; t = b.s; }
-}
-function chainAfter(e) {
-  let total = 0, t = e;
-  for (;;) { const b = day.blocks.find((x) => isStudy(x) && x.s === t); if (!b) return total; total += b.d; t = b.s + b.d; }
-}
-
-/* 勉強は1時間たったら15分休憩。置ける場所を、指定の時間から近い順にさがす */
-function planStudy(s0) {
-  const [a, z] = range(cur, day);
-  const cands = [];
-  for (let k = 0; k <= (z - a) / STEP; k++) { cands.push(s0 + k * STEP); if (k) cands.push(s0 - k * STEP); }
-  for (const s of cands) {
-    if (s < a || s + UNIT > z) continue;
-    if (Math.abs(s - s0) > 60) break;
-    if (!fits(s, UNIT)) continue;
-    const before = chainBefore(s), after = chainAfter(s + UNIT);
-    if (before + UNIT + after <= 60) return { s };
-    if (after === 0 && fits(s, UNIT + STEP)) return { s: s + STEP, brk: s };
-  }
-  return null;
 }
 
 function fitsAt(t, s) {
@@ -387,11 +365,17 @@ function screenUsed(t) {
 
 function place(t, s) {
   if (t === "juku") { askJuku(s); return; }
+  if (t === "custom") { // 名前を入れる予定（その日だけ）
+    const x = fitsAt(t, s);
+    if (x == null) { toast("そこには入りません。空いている時間をえらんでね"); return; }
+    askLabel("", (name) => { day.blocks.push({ id: newId(), t, s: x, d: UNIT, name }); sfx("place"); saveDay(); render(); });
+    return;
+  }
+  // 自分で置くときは休憩のきまりなし（休憩を自動で入れるのは、毎日やる科目の自動配置だけ）
   if (TYPES[t].cat === "study") {
-    const p = planStudy(s);
-    if (!p) { toast("そこには入りません。空いている時間をえらんでね"); return; }
-    if (p.brk != null) { day.blocks.push({ id: newId(), t: "brk", s: p.brk, d: STEP }); toast("1時間勉強したので、15分休憩を入れました"); }
-    day.blocks.push({ id: newId(), t, s: p.s, d: UNIT });
+    const x = fitsAt(t, s);
+    if (x == null) { toast("そこには入りません。空いている時間をえらんでね"); return; }
+    day.blocks.push({ id: newId(), t, s: x, d: UNIT });
   } else {
     if ((t === "tv" || t === "pc") && screenUsed(t) + UNIT > S.screenLimit) {
       toast("テレビとパソコンは合わせて1日1時間まで"); return;
@@ -473,7 +457,7 @@ function setupChip(chip) {
     ghost.style.left = e.clientX + "px"; ghost.style.top = e.clientY + "px";
     const m = minuteAt(e.clientY, 1);
     const [a] = range(cur, day);
-    const ok = t === "juku" ? true : (TYPES[t].cat === "study" ? !!planStudy(m) : fitsAt(t, m) != null);
+    const ok = t === "juku" ? true : fitsAt(t, m) != null;
     dropEl.className = "drop" + (ok ? "" : " bad");
     dropEl.style.top = ((m - a) / STEP) * ROW + "px";
     dropEl.style.height = (t === "juku" ? 4 : 2) * ROW + "px";
@@ -507,7 +491,7 @@ function setupChip(chip) {
 /* ===== ブロックをタップしたとき ===== */
 function openBlock(b) {
   if (!b) return;
-  const T = TYPES[b.t], name = b.name || T.label;
+  const T = TYPES[b.t], name = esc(b.name || T.label);
   const range_ = `${fmt(b.s)}〜${fmt(b.s + b.d)}（${dur(b.d)}）`;
   let html = `<h2>${name}</h2><div class="sub">${range_}</div><div class="btns">`;
   if (T.cat === "study" || T.cat === "fun") {
@@ -515,8 +499,9 @@ function openBlock(b) {
       : `<button class="btn done wide" data-a="done" type="button">できた！</button>`;
   }
   if (T.cat === "study") html += `<button class="btn wide" data-a="swap" type="button">科目をかえる</button>`;
-  if (T.cat === "fun") html += `<button class="btn" data-a="plus" type="button">＋30分</button><button class="btn" data-a="minus" type="button">−30分</button>`;
+  if (T.cat === "study" || T.cat === "fun") html += `<button class="btn" data-a="minus" type="button">− 15分みじかく</button><button class="btn" data-a="plus" type="button">＋ 15分ながく</button>`;
   if (b.t === "meal" || b.t === "bath" || b.t === "brk" || b.t === "move") html += `<button class="btn" data-a="up" type="button">▲ 15分はやく</button><button class="btn" data-a="down" type="button">▼ 15分おそく</button>`;
+  if (b.t === "custom") html += `<button class="btn wide" data-a="rename" type="button">名前をかえる</button>`;
   if (T.cat !== "juku") html += `<button class="btn" data-a="move" type="button">うごかす</button>`;
   html += `<button class="btn danger" data-a="del" type="button">けす</button>`;
   html += `<button class="btn wide" data-close type="button">とじる</button></div>`;
@@ -529,11 +514,16 @@ function act(b, a) {
   if (a === "done") { b.done = true; closeSheet(); saveDay(); render(); showStamp(); return; }
   if (a === "undone") { b.done = false; }
   else if (a === "swap") { swapSheet(b); return; }
-  else if (a === "plus") {
-    if ((b.t === "tv" || b.t === "pc") && screenUsed(b.t) + UNIT > S.screenLimit) { toast("1日1時間までです"); return; }
-    if (!fits(b.s, b.d + UNIT, b.id)) { toast("あとの時間が空いていません"); return; }
-    b.d += UNIT;
-  } else if (a === "minus") { if (b.d <= UNIT) { toast("これ以上みじかくできません"); return; } b.d -= UNIT; }
+  else if (a === "rename") { askLabel(b.name || "", (name) => { b.name = name; saveDay(); render(); }); return; }
+  else if (a === "plus") { // 15分ずつのばす
+    const nd = b.d + STEP;
+    if ((b.t === "tv" || b.t === "pc") && screenUsed(b.t) + STEP > S.screenLimit) { toast("テレビとパソコンは合わせて1日1時間まで"); return; }
+    if (!fits(b.s, nd, b.id)) { toast("あとの時間が空いていません"); return; }
+    b.d = nd; saveDay(); render(); openBlock(b); return;
+  } else if (a === "minus") { // 15分ずつちぢめる（15分まで）
+    if (b.d <= STEP) { toast("これ以上みじかくできません"); return; }
+    b.d -= STEP; saveDay(); render(); openBlock(b); return;
+  }
   else if (a === "up" || a === "down") {
     const s = b.s + (a === "up" ? -STEP : STEP);
     if (!fits(s, b.d, b.id)) { toast("そこは空いていません"); return; }
@@ -546,8 +536,8 @@ function act(b, a) {
   closeSheet(); saveDay(); render();
 }
 
-function openWeek() {
-  const wk = weekStats(), end = addDays(wk.mon, 6);
+/* 科目ごとの表（予定・できた） */
+function weekTable(wk) {
   const max = Math.max(60, ...STUDY.map((t) => wk.by[t].plan));
   const rows = STUDY.map((t) => {
     const r = wk.by[t], T = TYPES[t];
@@ -555,10 +545,63 @@ function openWeek() {
       <td class="wbar"><div class="bar big">${r.plan ? `<i class="plan" style="width:${(r.plan / max) * 100}%;background:${T.bg};border:1px solid ${T.c}"></i>` : ""}${r.done ? `<i class="done" style="width:${(r.done / max) * 100}%;background:${T.c}"></i>` : ""}</div></td>
       <td class="num">${r.plan ? dur(r.plan) : "−"}</td><td class="num">${r.done ? dur(r.done) : "−"}</td></tr>`;
   }).join("");
-  openSheet(`<h2>今週の勉強</h2><div class="sub">${wk.mon.getMonth() + 1}/${wk.mon.getDate()}（月）〜${end.getMonth() + 1}/${end.getDate()}（日）　置いたコマの合計</div>
-    <table class="wtable"><thead><tr><th>科目</th><th></th><th class="num">予定</th><th class="num">できた</th></tr></thead>
+  return `<table class="wtable"><thead><tr><th>科目</th><th></th><th class="num">予定</th><th class="num">できた</th></tr></thead>
     <tbody>${rows}</tbody>
-    <tfoot><tr><th>合計</th><td></td><td class="num">${dur(wk.plan)}</td><td class="num">${dur(wk.done)}</td></tr></tfoot></table>
+    <tfoot><tr><th>合計</th><td></td><td class="num">${dur(wk.plan)}</td><td class="num">${dur(wk.done)}</td></tr></tfoot></table>`;
+}
+const mdw = (mon) => { const e = addDays(mon, 6); return `${mon.getMonth() + 1}/${mon.getDate()}（月）〜${e.getMonth() + 1}/${e.getDate()}（日）`; };
+
+/* 過ぎた週の記録（保存してある日だけで数える。新しく日を作らない） */
+function recordOf(mon) {
+  let plan = 0, done = 0, any = false;
+  const by = {}; STUDY.forEach((t) => (by[t] = { plan: 0, done: 0 }));
+  for (let i = 0; i < 7; i++) {
+    const rec = store.get("day-" + ymd(addDays(mon, i)), null); if (!rec) continue;
+    for (const b of rec.blocks) if (isStudy(b)) { any = true; plan += b.d; by[b.t].plan += b.d; if (b.done) { done += b.d; by[b.t].done += b.d; } }
+  }
+  return { plan, done, by, mon, any };
+}
+function openRecord(mon, onOk) {
+  const r = recordOf(mon);
+  const oldest = mondayOf(keepFrom()), last = addDays(mondayOf(today0()), -7);
+  const canPrev = !onOk && addDays(mon, -7) >= oldest, canNext = !onOk && addDays(mon, 7) <= last;
+  openSheet(`<h2>${ymd(mon) === ymd(last) ? "先週の勉強の記録" : "勉強の記録"}</h2><div class="sub">${mdw(mon)}</div>
+    ${!onOk ? `<div class="recnav"><button class="btn" type="button" id="recPrev" ${canPrev ? "" : "disabled"}>◀ 前の週</button><button class="btn" type="button" id="recNext" ${canNext ? "" : "disabled"}>次の週 ▶</button></div>` : ""}
+    ${r.any ? weekTable(r) + `<p class="note">「できた」はスタンプを押したコマの合計です</p>` : `<p class="note">この週の勉強の記録はありません</p>`}
+    <div class="btns"><button class="btn primary wide" type="button" id="recOk">OK</button></div>`, () => {
+    $("recOk").onclick = () => { closeSheet(); if (onOk) onOk(); };
+    if (!onOk) {
+      if (canPrev) $("recPrev").onclick = () => openRecord(addDays(mon, -7));
+      if (canNext) $("recNext").onclick = () => openRecord(addDays(mon, 7));
+    }
+  });
+}
+/* 週のはじめに一度だけ、先週の記録を見せる */
+function maybeReport(next) {
+  const key = "rep-" + ymd(mondayOf(today0()));
+  if (store.get(key, null)) { next(); return; }
+  store.set(key, 1);
+  const last = addDays(mondayOf(today0()), -7);
+  if (!recordOf(last).any) { next(); return; }
+  openRecord(last, next);
+}
+
+/* 保存しておく期間：3か月。それより前の日の予定は自動で消す */
+function keepFrom() { const d = today0(); d.setMonth(d.getMonth() - 3); return d; }
+function cleanupOld() {
+  const cut = ymd(keepFrom()), cutWeek = ymd(mondayOf(keepFrom())), del = [];
+  for (let i = 0; i < localStorage.length; i++) {
+    const k = localStorage.key(i); if (!k) continue;
+    if (k.startsWith("kyou-day-") && k.slice(9) < cut) del.push(k);
+    else if ((k.startsWith("kyou-wk-") || k.startsWith("kyou-rep-")) && k.slice(k.indexOf("-", 5) + 1) < cutWeek) del.push(k);
+  }
+  try { del.forEach((k) => localStorage.removeItem(k)); } catch (e) {}
+}
+
+function openWeek() {
+  const wk = weekStats();
+  openSheet(`<h2>今週の勉強</h2><div class="sub">${mdw(wk.mon)}　置いたコマの合計</div>
+    ${weekTable(wk)}
     <p class="note">1日の勉強時間の目安を合わせると ${dur(wk.target)}（予定との差 ${wk.plan >= wk.target ? "なし" : dur(wk.target - wk.plan) + " たりない"}）</p>
     <div class="btns"><button class="btn wide" type="button" id="wkCopy">先週の予定をコピー（きょうから日曜まで）</button>
     <button class="btn wide" type="button" id="wkAsk">塾の時間・土曜の塾・日曜の模試を変える</button><button class="btn wide" data-close type="button">とじる</button></div>`, (el) => {
@@ -676,7 +719,7 @@ function copyLastWeek(mon) {
     const src = store.get("day-" + ymd(addDays(d, -7)), null); if (!src) continue;
     const rec = ymd(d) === ymd(cur) ? day : loadDay(d);
     const [a, z] = range(d, rec);
-    for (const b of src.blocks.filter((x) => !x.auto && !x.seed).sort((x, y) => x.s - y.s)) {
+    for (const b of src.blocks.filter((x) => !x.auto && !x.seed && x.t !== "custom").sort((x, y) => x.s - y.s)) {
       // 同じものがもう入っていれば（2回押したとき）数えない
       found++;
       if (rec.blocks.some((x) => x.t === b.t && x.s === b.s && x.d === b.d)) continue;
@@ -744,7 +787,7 @@ function maybeAskYear() {
       S.wdStartByDow = r.by; S.wdEnd = r.end; S.rangeYear = fy; store.set("settings", S);
       const n = reapplyFuture(); day = loadDay(cur); closeSheet(); render();
       toast("決定しました" + (n ? `（時間帯の外の予定を${n}件外しました）` : ""));
-      maybeAskWeek();
+      maybeReport(maybeAskWeek);
     };
   });
   return true;
@@ -761,7 +804,20 @@ function reapplyFuture() {
   }
   return removed;
 }
-function startupAsk() { if (!maybeAskYear()) maybeAskWeek(); }
+function startupAsk() { if (!maybeAskYear()) maybeReport(maybeAskWeek); }
+
+/* 予定の名前を入れる（「ほかの予定」用） */
+function askLabel(cur0, done) {
+  openSheet(`<h2>予定の名前</h2><div class="sub">きょうだけの予定に名前をつけてね（12文字まで）</div>
+    <input type="text" id="lblIn" class="txt" maxlength="12" value="${esc(cur0)}" placeholder="例：歯医者、友だちと遊ぶ" enterkeyhint="done">
+    <div class="btns" style="margin-top:12px"><button class="btn primary wide" type="button" id="lblOk">決定</button><button class="btn wide" data-close type="button">やめる</button></div>`, () => {
+    const inp = $("lblIn");
+    const ok = () => { const v = inp.value.trim(); if (!v) { toast("名前を入れてね"); return; } closeSheet(); done(v); };
+    $("lblOk").onclick = ok;
+    inp.addEventListener("keydown", (e) => { if (e.key === "Enter") ok(); });
+    setTimeout(() => inp.focus(), 50);
+  });
+}
 
 function swapSheet(b) {
   openSheet(`<h2>科目をかえる</h2><div class="sub">${fmt(b.s)}〜${fmt(b.s + b.d)}</div>
@@ -816,7 +872,9 @@ function openSettings() {
       <div class="frow"><label>夜ごはん</label><input type="time" step="900" data-k="dinner.start" value="${S.dinner.start}">${sel("dinner.dur", S.dinner.dur, lens)}</div>
       <div class="frow"><label>昼ごはん<br><small>（休みの日）</small></label><input type="time" step="900" data-k="lunch.start" value="${S.lunch.start}">${sel("lunch.dur", S.lunch.dur, lens)}</div>
       <div class="frow"><label>お風呂</label><input type="time" step="900" data-k="bath.start" value="${S.bath.start}">${sel("bath.dur", S.bath.dur, lens)}</div></div>
-    <div class="sec"><h3>データの保存</h3><p class="note">予定と設定はこのスマホの中だけにあります。機種変更の前などにファイルへ書き出しておくと、あとで読みこんで元にもどせます</p>
+    <div class="sec"><h3>勉強の記録</h3><p class="note">週ごとに、どの科目を何時間勉強したかを見られます（3か月前まで）</p>
+      <button class="btn wide" type="button" id="recBtn">先週の記録を見る</button></div>
+    <div class="sec"><h3>データの保存</h3><p class="note">過ぎた日の予定は3か月たつと自動で消えます。</p><p class="note">予定と設定はこのスマホの中だけにあります。機種変更の前などにファイルへ書き出しておくと、あとで読みこんで元にもどせます</p>
       <div class="btns"><button class="btn" type="button" id="expBtn">書き出す</button><button class="btn" type="button" id="impBtn">読みこむ</button></div>
       <input type="file" id="impFile" accept=".json,application/json" hidden></div>
     <div class="sec"><h3>ヒント：決まった時間にアプリを開くには</h3>
@@ -826,6 +884,7 @@ function openSettings() {
         <li><b>Galaxyの場合</b>：設定 → モードとルーチン → ルーチン で、時刻を条件にして「アプリを開く」でこのアプリを選ぶと、自動で開けます（アプリ一覧に出ているときだけ）</li>
         <li>このアプリのアイコンをホーム画面の1ページ目に置くと、すぐ開けます</li>
       </ul></div>
+    <p class="note ver">アプリの版：${APP_VERSION}</p>
     <div class="btns"><button class="btn primary" type="button" id="saveSet2">保存</button><button class="btn" type="button" id="closeSet">保存しないでもどる</button></div>
   </div>`;
   el.hidden = false;
@@ -850,6 +909,7 @@ function openSettings() {
   });
   paintS();
   $("expBtn").onclick = exportData;
+  $("recBtn").onclick = () => { el.hidden = true; openRecord(addDays(mondayOf(today0()), -7)); };
   $("impBtn").onclick = () => $("impFile").click();
   $("impFile").onchange = (e) => { const f = e.target.files[0]; if (f) { el.hidden = true; importData(f); } e.target.value = ""; };
   $("saveSet2").onclick = () => $("saveSet").onclick();
@@ -899,6 +959,7 @@ setInterval(() => {
   else if ($("sheet").hidden && !picked && !moving) renderTimeline();
 }, 60000);
 
+cleanupOld();
 if (needRangeMigrate) { store.set("settings", S); reapplyFuture(); day = loadDay(cur); }
 render();
 scrollStart();
@@ -906,8 +967,12 @@ if (firstRun) openSettings(); else startupAsk();
 
 /* ===== オフラインで使うしくみ ===== */
 if ("serviceWorker" in navigator && location.protocol === "https:") {
-  navigator.serviceWorker.register("sw.js").then((reg) => {
+  navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then((reg) => {
     const ask = (w) => { $("update").hidden = false; $("updateBtn").onclick = () => w.postMessage("skip"); };
+    // アプリを開きなおしたとき（裏から戻ったときも）に新しい版があるか確かめる
+    const check = () => reg.update().catch(() => {});
+    check();
+    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") check(); });
     if (reg.waiting && navigator.serviceWorker.controller) ask(reg.waiting);
     reg.addEventListener("updatefound", () => {
       const w = reg.installing;

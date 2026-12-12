@@ -1,12 +1,14 @@
 /* 電波がなくても使えるようにするしくみ。直したら VERSION を上げる */
-const VERSION = "2026-12-07d";
+const VERSION = "2026-12-12e";
 const CACHE = "kyou-" + VERSION;
 const SHELL = ["./", "index.html", "style.css", "app.js", "manifest.webmanifest",
   "icons/icon-180.png", "icons/icon-192.png", "icons/icon-512.png", "icons/icon-maskable-512.png",
   "sound/place.mp3", "sound/done.mp3"];
 
 self.addEventListener("install", (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: "reload" })))));
+  // 1つずつ保存する。どれか1つが見つからなくても（音のファイルの上げ忘れなど）更新は止めない
+  e.waitUntil(caches.open(CACHE).then((c) => Promise.allSettled(SHELL.map((u) =>
+    fetch(new Request(u, { cache: "reload" })).then((res) => { if (res.ok) return c.put(u, res); })))));
 });
 self.addEventListener("activate", (e) => {
   e.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k.startsWith("kyou-") && k !== CACHE).map((k) => caches.delete(k))))

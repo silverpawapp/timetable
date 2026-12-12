@@ -142,3 +142,8 @@ select, input[type=time] { font: inherit; font-size: 16px; padding: 6px 8px; bor
 
 .dchip.sel { outline: 3px solid var(--accent); outline-offset: 1px; }
 .dchip.sel::before { content: "✓ "; }
+.txt { width: 100%; font: inherit; font-size: 17px; padding: 10px 12px; border: 1px solid #cfd5df; border-radius: 10px; }
+.ver { text-align: center; margin: 4px 0 10px; }
+.recnav { display: flex; gap: 8px; margin-bottom: 8px; }
+.recnav .btn { flex: 1; min-height: 40px; }
+.recnav .btn:disabled { opacity: .4; }
